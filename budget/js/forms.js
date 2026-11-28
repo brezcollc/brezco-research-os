@@ -713,7 +713,7 @@ export function openTargetForm() {
   const st = S(), t = today();
   const prefs = st.settings.prefs || {};
   const m = computeMonth(st, monthKey(t), t);
-  const inc = m.income.expectedCents;
+  const inc = m.income.receivedCents; // only pay that has actually arrived
   const html = `${sheetHeader('Savings target')}
     <p class="muted" style="margin:-4px 0 16px;line-height:1.5">What share of your take-home pay do you want to keep — saved or invested instead of spent?</p>
     <label class="field"><span>Target (% of take-home)</span><input class="input num" name="pct" inputmode="numeric" placeholder="e.g. 30" value="${prefs.savingsTargetPct ?? ''}"></label>
@@ -732,7 +732,8 @@ export function openTargetForm() {
       const prev = () => {
         const n = Number(input.value);
         form.querySelector('[data-preview]').textContent = inc > 0 && n > 0 && n < 100
-          ? `This month that's ${fmt(Math.round(inc * n / 100))} of ${fmt(inc)} expected take-home.` : '';
+          ? `So far this month that's ${fmt(Math.round(inc * n / 100))} of the ${fmt(inc)} you've been paid. It grows as each paycheck arrives.`
+          : n > 0 && n < 100 ? 'Applied to each paycheck as it arrives.' : '';
       };
       input.addEventListener('input', prev); prev();
       form.querySelectorAll('[data-pct]').forEach(b => b.addEventListener('click', () => { input.value = b.dataset.pct; prev(); }));

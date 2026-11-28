@@ -23,9 +23,12 @@ const num = s => Number(String(s).replace(/[^\d.\-−]/g, '').replace('−', '-'
   await step('set a 30% savings target from the dashboard', async () => {
     await p.click('.hero.save [data-act="editTarget"]');
     await p.click('.sheet [data-pct="30"]');
-    await p.waitForSelector('.sheet [data-preview]:has-text("of $5,000.00 expected")'); // Nov 13 + Nov 27 paychecks
+    await p.waitForSelector('.sheet [data-preview]:has-text("as it arrives")'); // nothing received yet
     await p.click('.sheet button[type="submit"]'); await done();
-    await p.waitForSelector('.hero.save .pill:has-text("TARGET")');
+    // Today's pay hasn't been confirmed: no verdict yet, and the expected pay isn't counted
+    await p.waitForSelector('.hero.save .pill:has-text("WAITING ON PAY")');
+    assert.equal(num(await p.locator('.hero.save .big').innerText()), 0);
+    await p.waitForSelector('.hero.save:has-text("$2,500.00 more pay expected — not counted")');
   });
   await step('schedule $400 to Brokerage every payday', async () => {
     await closeToast();
@@ -62,11 +65,17 @@ const num = s => Number(String(s).replace(/[^\d.\-−]/g, '').replace('−', '-'
     await closeToast();
     await p.waitForSelector('.hero.save .meta:has-text("$400.00 moved")');
   });
-  await step('savings hero shows correct projection', async () => {
-    // income 5,000 expected; rent 1,500 unpaid; no discretionary spending → keep 3,500 (70%)
-    const big = num(await p.locator('.hero.save .big').innerText());
-    assert.equal(big, 3500);
-    assert.match(await p.locator('.hero.save .meta').first().innerText(), /70% of take-home/);
+  await step('savings card counts only pay that has arrived', async () => {
+    await closeToast();
+    await p.click('.nav button[data-tab="budget"]'); await p.click('.seg button[data-seg="income"]');
+    await p.click('[data-act="receiveIncome"][data-date="2026-11-27"]'); await p.click('.sheet button[type="submit"]'); await done(); await closeToast();
+    await p.click('.nav button[data-tab="dashboard"]');
+    // received 2,500, nothing spent (transfers aren't spending) → kept 2,500.
+    // The missed Nov 13 payday is never counted. After rent still due (1,500): 1,000 ≥ 30% target (750).
+    assert.equal(num(await p.locator('.hero.save .big').innerText()), 2500);
+    assert.match(await p.locator('.hero.save .meta').first().innerText(), /kept from \$2,500\.00 received/);
+    await p.waitForSelector('.hero.save .pill:has-text("AHEAD OF TARGET")');
+    assert.equal(await p.locator('.hero.save:has-text("not counted")').count(), 0);
     await p.screenshot({ path: `${SHOTS}/savings-dashboard.png`, fullPage: true });
   });
   await step('"Make this recurring" turns a logged charge into a linked bill', async () => {
