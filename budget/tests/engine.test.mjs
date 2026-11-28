@@ -449,25 +449,45 @@ test('saving more than planned reduces what is left to spend (month-end sweep)',
   assert.equal(sweepAmount(after), 0);
 });
 
-test('savings target projection: on pace vs behind, with a per-day fix', () => {
-  // Income $4,000 (2 paychecks), fixed $1,580, $500 discretionary spent by day 15 → pace $1,000.
+test('savings card counts only pay that has arrived', () => {
+  // Paid $2,000 on Nov 6; Nov 20 paycheck still expected. Rent $1,500 paid, phone $80 due.
   const s = baseState({ settings: { balanceCents: 300000, balanceDate: '2026-10-31', balanceSetAt: '2026-10-31T23:00:00Z', bufferCents: 0, prefs: { savingsTargetPct: 30 } } });
   s.transactions = [tx('2026-11-01', 150000, 'housing', { billId: 'rent', billDate: '2026-11-01' }), pay('2026-11-06', 200000),
     tx('2026-11-03', 25000, 'restaurants'), tx('2026-11-08', 25000, 'groceries')];
-  const m = computeMonth(s, '2026-11', '2026-11-15');
-  const sv = m.saving;
-  assert.equal(sv.income, 400000);
-  assert.equal(sv.kept, 400000 - 150000 - 8000 - 100000);  // 142,000
+  let sv = computeMonth(s, '2026-11', '2026-11-15').saving;
+  assert.equal(sv.received, 200000);                    // the expected Nov 20 pay is NOT included
+  assert.equal(sv.kept, 200000 - 150000 - 50000);       // received − spent = 0
+  assert.equal(sv.expectedNotIn, 200000);
+  assert.equal(sv.waiting, true);
+  assert.equal(sv.status, 'waiting');                   // no verdict on money that hasn't arrived
+  assert.equal(sv.target, 60000);                       // 30% of what was received
+  // Second paycheck arrives → judged against everything received
+  s.transactions.push(pay('2026-11-20', 200000));
+  sv = computeMonth(s, '2026-11', '2026-11-20').saving;
+  assert.equal(sv.received, 400000);
+  assert.equal(sv.waiting, false);
+  assert.equal(sv.kept, 400000 - 200000);
+  assert.equal(sv.billsDue, 8000);
+  const pace = Math.round(50000 / 20 * 30) - 50000;    // rest-of-month discretionary at current pace
+  assert.equal(sv.afterBills, 200000 - 8000 - pace);
+  assert.equal(pace, 25000);
   assert.equal(sv.target, 120000);
+  assert.equal(sv.gap, 167000 - 120000);
   assert.equal(sv.status, 'ahead');
-  // Target 40% → $1,600: behind by $180 → about $11.25/day over 16 days
-  const sv40 = savingProjection(m, 40);
-  assert.equal(sv40.gap, -18000);
-  assert.equal(sv40.status, 'behind');
-  assert.equal(sv40.perDayCut, 1125);
-  // Past month: actual
-  const oct = savingProjection(computeMonth(s, '2026-10', '2026-11-15'), 30);
-  assert.equal(oct.hasIncome, false);
+  assert.equal(sv.perDayCut, 0);
+  // 50% target → $2,000: $330 short → $30/day over the 11 days left (incl. today)
+  const behind = savingProjection(computeMonth(s, '2026-11', '2026-11-20'), 50);
+  assert.equal(behind.status, 'behind');
+  assert.equal(behind.gap, -33000);
+  assert.equal(behind.perDayCut, 3000);
+  // A missed / unconfirmed past payday is never counted as coming
+  const s2 = baseState({ settings: { ...s.settings } });
+  s2.transactions = [pay('2026-11-20', 200000)];       // Nov 6 never confirmed
+  const sv2 = computeMonth(s2, '2026-11', '2026-11-22').saving;
+  assert.equal(sv2.received, 200000);
+  assert.equal(sv2.expectedNotIn, 0);
+  // Past month: judged on what actually came in
+  assert.equal(savingProjection(computeMonth(s, '2026-10', '2026-11-15'), 30).hasIncome, false);
 });
 
 test('a payday transfer follows the paycheck schedule, including weekend adjustment', () => {

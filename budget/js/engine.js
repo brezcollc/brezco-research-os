@@ -595,27 +595,39 @@ export function categoryBreakdown(state, mk, { kinds = ['fixed', 'variable'] } =
 /* ---------------- Savings target ---------------- */
 
 /**
- * How much of this month's take-home you're on pace to keep (not spend), against an
- * optional target share. "Kept" = income − spending; transfers to savings are not spending.
- *   current month: expected income − (fixed paid + unpaid bills) − discretionary at current pace
- *   past month:    income received − actual spending
+ * Savings for the month, counting ONLY pay that has actually arrived.
+ *   kept       = pay received − money spent so far (transfers to savings aren't spending)
+ *   afterBills = kept − bills still due this month − rest-of-month spending at your current pace
+ * Expected pay is reported separately and never counted. The target check (ahead/behind) is
+ * made once all of the month's expected pay has arrived; until then the status is 'waiting'.
  */
 export function savingProjection(snap, targetPct) {
   if (snap.phase === 'future') return null;
-  const income = snap.phase === 'past' ? snap.income.receivedCents : snap.income.expectedCents;
-  if (!(income > 0)) return { income: 0, targetPct, hasIncome: false, moved: snap.savings.done };
-  const spend = snap.phase === 'past'
-    ? snap.spending.totalSpent
-    : snap.spending.fixedSpent + snap.bills.committedCents + Math.max(snap.variable.projected, snap.spending.variableSpent);
-  const kept = income - spend;
-  const target = targetPct ? Math.round(income * targetPct / 100) : null;
-  const gap = target === null ? null : kept - target; // + ahead, − behind
-  let status = null;
-  if (target !== null) status = gap >= 0 ? (gap > income * 0.02 ? 'ahead' : 'on_target') : 'behind';
-  const perDayCut = gap !== null && gap < 0 && snap.phase === 'current' ? divCeil(-gap, Math.max(1, snap.remainingDays)) : 0;
+  const received = snap.income.receivedCents;
+  const upcoming = snap.phase === 'current' ? snap.income.pendingUpcoming : [];
+  const expectedNotIn = sum(upcoming, o => o.expectedCents);
+  const moved = snap.savings.done;
+  if (!(received > 0) && !(expectedNotIn > 0)) return { hasIncome: false, targetPct, moved };
+  const spent = snap.spending.totalSpent;
+  const billsDue = snap.phase === 'current' ? snap.bills.committedCents : 0;
+  const restSpend = snap.phase === 'current' ? Math.max(0, snap.variable.projected - snap.variable.spent) : 0;
+  const kept = received - spent;
+  const afterBills = kept - billsDue - restSpend;
+  const target = targetPct && received > 0 ? Math.round(received * targetPct / 100) : null;
+  const waiting = expectedNotIn > 0;
+  let status = null, gap = null, perDayCut = 0;
+  if (targetPct) {
+    if (waiting) status = 'waiting';
+    else if (target !== null) {
+      gap = afterBills - target; // + ahead, − behind
+      status = gap >= 0 ? (gap > received * 0.02 ? 'ahead' : 'on_target') : 'behind';
+      if (gap < 0 && snap.phase === 'current') perDayCut = divCeil(-gap, Math.max(1, snap.remainingDays));
+    }
+  }
   return {
-    hasIncome: true, income, kept, rate: kept / income, targetPct, target, gap, status, perDayCut,
-    moved: snap.savings.done, toMove: Math.max(0, kept - snap.savings.done),
+    hasIncome: true, received, kept, afterBills, billsDue, restSpend, rate: received > 0 ? kept / received : null,
+    targetPct, target, gap, status, perDayCut, waiting, expectedNotIn, nextPay: upcoming[0] || null,
+    moved, toMove: Math.max(0, kept - billsDue - moved),
   };
 }
 
@@ -684,7 +696,7 @@ export function buildInsights(snap) {
   if (phase === 'current' && snap.saving?.status === 'behind' && snap.saving.target) {
     const sv = snap.saving;
     out.push({ level: 'warn', key: 'savetarget', title: `Behind your ${sv.targetPct}% savings target`,
-      body: `At this pace you'll keep ${fmt(Math.max(0, sv.kept))} of ${fmt(sv.income)} — ${fmt(-sv.gap)} short of ${fmt(sv.target)}. Spending about ${fmt(sv.perDayCut)} less per day closes the gap.` });
+      body: `After this month's remaining bills and spending at your current pace, you'd keep ${fmt(Math.max(0, sv.afterBills))} of the ${fmt(sv.received)} you've been paid — ${fmt(-sv.gap)} short of ${fmt(sv.target)}. Spending about ${fmt(sv.perDayCut)} less per day closes the gap.` });
   }
   if (phase === 'current' && snap.remainingDays <= 3 && snap.cash) {
     const amt = sweepAmount(snap);

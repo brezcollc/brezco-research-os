@@ -172,28 +172,32 @@ export function dashboard() {
   return h;
 }
 
-const SAVE_STATUS = { ahead: ['AHEAD OF TARGET', ''], on_target: ['ON TARGET', ''], behind: ['BELOW TARGET', 'warn'] };
+const SAVE_STATUS = { ahead: ['AHEAD OF TARGET', ''], on_target: ['ON TARGET', ''], behind: ['BELOW TARGET', 'warn'], waiting: ['WAITING ON PAY', 'muted'] };
 function savingsHero(st, m) {
   const sv = m.saving;
   if (!sv || !sv.hasIncome) return '';
   const pct = sv.targetPct;
   const [label, tone] = sv.status ? SAVE_STATUS[sv.status] : [null, ''];
-  const goalCents = sv.target ?? Math.max(sv.kept, 1);
+  const goalCents = sv.target || Math.max(sv.kept, 1);
   const movedShare = Math.max(0, Math.min(1, sv.moved / goalCents));
   const keptShare = Math.max(0, Math.min(1, sv.kept / goalCents));
+  const next = sv.nextPay ? ` Next: ${fmt(sv.nextPay.expectedCents)} on ${fmtDate(sv.nextPay.date)}.` : '';
   let say;
-  if (sv.kept < 0) say = `At this pace you'll spend ${fmt(-sv.kept)} more than you take home this month. Pull back on discretionary spending.`;
-  else if (sv.status === 'behind') say = `On pace to keep ${fmt(sv.kept)} — ${fmt(-sv.gap)} short of your ${pct}% target. Spending about ${fmt(sv.perDayCut)} less per day closes the gap.`;
-  else if (sv.status) say = `On pace to keep ${fmt(sv.kept)}${sv.gap > 0 ? ` — ${fmt(sv.gap)} more than` : ', right at'} your ${pct}% target. Move it to savings as it comes in.`;
-  else say = `On pace to keep ${fmt(sv.kept)} of ${fmt(sv.income)} take-home this month.`;
-  return `<section class="card hero save ${tone ? `tone-${tone}` : ''}">
+  if (sv.received === 0) say = `No pay has come in yet this month.${next} Nothing is counted until it arrives.`;
+  else if (sv.kept < 0) say = `You've spent ${fmt(-sv.kept)} more than you've been paid so far this month.${sv.waiting ? ` That's normal if bills came before payday.${next}` : ' Pull back on discretionary spending.'}`;
+  else if (sv.status === 'behind') say = `After the bills still due and spending at your current pace, you'd keep ${fmt(Math.max(0, sv.afterBills))} — ${fmt(-sv.gap)} short of your ${pct}% target. Spending about ${fmt(sv.perDayCut)} less per day closes the gap.`;
+  else if (sv.status === 'ahead' || sv.status === 'on_target') say = `After the bills still due and spending at your current pace, you'd keep ${fmt(sv.afterBills)} — ${sv.gap > 0 ? `${fmt(sv.gap)} more than` : 'right at'} your ${pct}% target. Move it to savings as it comes in.`;
+  else if (sv.waiting) say = `Kept so far from the pay you've received.${next} Your target is checked once all of this month's pay is in.`;
+  else say = `After the bills still due and spending at your current pace, you'd keep ${fmt(sv.afterBills)} of the ${fmt(sv.received)} you've been paid.`;
+  return `<section class="card hero save ${tone === 'warn' ? 'tone-warn' : ''}">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <span class="eyebrow">Saving this month</span>${label ? `<span class="pill ${tone}">${label}</span>` : `<button class="pill plain muted" data-act="editTarget">Set a target</button>`}
     </div>
     <div class="big">${big(sv.kept)}</div>
-    <div class="meta"><span><b>${Math.round(sv.rate * 100)}%</b> of take-home</span>${sv.target !== null ? `<span>Target <b>${pct}%</b> = <b class="num">${fmt(sv.target, { showCents: false })}</b></span>` : ''}</div>
-    <div style="margin-top:14px">${`<div class="bar thick"><i style="width:${keptShare * 100}%;opacity:.35"></i><i style="width:${movedShare * 100}%"></i></div>`}</div>
-    <div class="meta" style="margin-top:8px"><span><i class="dot" style="background:var(--green)"></i> <b class="num">${fmt(sv.moved)}</b> moved</span><span><i class="dot" style="background:var(--green);opacity:.4"></i> ${fmt(sv.toMove)} still to move</span></div>
+    <div class="meta"><span>kept from <b class="num">${fmt(sv.received)}</b> received${sv.rate !== null && sv.received > 0 ? ` (<b>${Math.round(sv.rate * 100)}%</b>)` : ''}</span>${sv.target !== null ? `<span>Target <b>${pct}%</b> = <b class="num">${fmt(sv.target, { showCents: false })}</b></span>` : ''}</div>
+    <div style="margin-top:14px"><div class="bar thick"><i style="width:${keptShare * 100}%;opacity:.35"></i><i style="width:${movedShare * 100}%"></i></div></div>
+    <div class="meta" style="margin-top:8px"><span><i class="dot" style="background:var(--green)"></i> <b class="num">${fmt(sv.moved)}</b> moved</span>${sv.billsDue ? `<span>${fmt(sv.billsDue)} bills still due</span>` : ''}${sv.toMove ? `<span>${fmt(sv.toMove)} free to move</span>` : ''}</div>
+    ${sv.expectedNotIn ? `<div class="meta" style="margin-top:6px"><span>${fmt(sv.expectedNotIn)} more pay expected — not counted until it arrives</span></div>` : ''}
     <p class="say">${esc(say)}</p>
     <div class="btn-row" style="margin-top:12px"><button class="btn sm primary" data-act="moveMoney">Move to savings</button><button class="btn sm" data-act="openSeg" data-seg="goals">Savings plan</button></div>
   </section>`;
@@ -475,10 +479,12 @@ function goalsSeg() {
   const pct = st.settings.prefs?.savingsTargetPct;
   h += `<section class="card"><div class="card-h"><h2>Savings target</h2><button class="link" data-act="editTarget">${pct ? 'Edit' : 'Set'}</button></div>`;
   if (!pct) h += `<p class="muted" style="margin:0 0 12px;line-height:1.5">Pick what share of take-home you want to keep. The dashboard then tells you every day whether you're on pace.</p><button class="btn sm primary" data-act="editTarget">Set a savings target</button>`;
-  else if (sv?.hasIncome) h += `<div class="num" style="font-size:28px;font-weight:740">${pct}% <span class="muted" style="font-size:15px;font-weight:600">of take-home · ${fmt(sv.target)} this month</span></div>
-      <div class="kv" style="margin-top:8px"><span class="k">Expected take-home</span><span class="v num">${fmt(sv.income)}</span></div>
-      <div class="kv"><span class="k">On pace to keep</span><span class="v num ${sv.gap < 0 ? 'warn' : 'good'}">${fmt(sv.kept)} (${Math.round(sv.rate * 100)}%)</span></div>
-      <div class="kv"><span class="k">Moved to savings so far</span><span class="v num info">${fmt(sv.moved)}</span></div>`;
+  else if (sv?.hasIncome) h += `<div class="num" style="font-size:28px;font-weight:740">${pct}% <span class="muted" style="font-size:15px;font-weight:600">of pay received${sv.target !== null ? ` · ${fmt(sv.target)} so far` : ''}</span></div>
+      <div class="kv" style="margin-top:8px"><span class="k">Pay received this month</span><span class="v num">${fmt(sv.received)}</span></div>
+      <div class="kv"><span class="k">Kept so far (received − spent)</span><span class="v num ${sv.kept < 0 ? 'warn' : 'good'}">${fmt(sv.kept)}</span></div>
+      <div class="kv"><span class="k">Bills still due this month</span><span class="v num">${fmt(sv.billsDue)}</span></div>
+      <div class="kv"><span class="k">Moved to savings so far</span><span class="v num info">${fmt(sv.moved)}</span></div>
+      ${sv.expectedNotIn ? `<div class="kv"><span class="k">Expected, not yet received</span><span class="v num dim">${fmt(sv.expectedNotIn)} · not counted</span></div>` : ''}`;
   else h += `<div class="num" style="font-size:28px;font-weight:740">${pct}% <span class="muted" style="font-size:15px">of take-home</span></div><p class="explain">Add your paycheck to see this month's target in dollars.</p>`;
   h += `</section>`;
   // Pay yourself first
